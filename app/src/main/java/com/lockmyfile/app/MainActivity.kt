@@ -33,6 +33,13 @@ class MainActivity : AppCompatActivity() {
         if (uri != null && item != null) exportFile(item, uri)
     }
 
+    private val backupExportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) exportFullBackup(uri)
+    }
+    private val backupImportPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) promptBackupPassword(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Blocks screenshots, screen recording and task-switcher previews for this window.
@@ -79,6 +86,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(actionButton("استيراد ملفات إلى الخزنة") {
             if (requireUnlocked()) importPicker.launch(arrayOf("*/*"))
         })
+        root.addView(actionButton("تصدير نسخة احتياطية مشفّرة كاملة") {
+            if (requireUnlocked()) backupExportPicker.launch("LockMyFile-Backup.lmfbackup")
+        })
+        root.addView(actionButton("استيراد / استعادة نسخة خزنة مشفّرة") {
+            backupImportPicker.launch(arrayOf("*/*"))
+        })
         root.addView(actionButton("قفل الخزنة") { lockVault() })
         root.addView(actionButton("فتح الخزنة") {
             if (vaultKey == null) showUnlockDialog() else refreshItems()
@@ -112,6 +125,8 @@ class MainActivity : AppCompatActivity() {
                     status.text = "الخزنة مفتوحة ومشفّرة"
                     refreshItems()
                 } catch (e: Exception) { toast("تعذر إنشاء الخزنة: ${e.localizedMessage}") }
+            }.setNegativeButton("استعادة نسخة احتياطية") { _, _ ->
+                backupImportPicker.launch(arrayOf("*/*"))
             }.show()
     }
 
@@ -136,6 +151,35 @@ class MainActivity : AppCompatActivity() {
         val second = android.widget.EditText(this).apply { hint = "تأكيد كلمة المرور"; inputType = 129 }
         box.addView(first, matchWrap()); box.addView(second, matchWrap())
         return Triple(box, { first.text.toString() }, { second.text.toString() })
+    }
+
+
+    private fun promptBackupPassword(uri: Uri) {
+        val input = android.widget.EditText(this).apply { hint = "كلمة مرور الخزنة الأصلية"; inputType = 129 }
+        AlertDialog.Builder(this).setTitle("استعادة النسخة المشفّرة")
+            .setMessage("أدخل كلمة مرور الخزنة التي أُنشئت منها النسخة. ستُستعاد الملفات المشفّرة.")
+            .setView(input).setNegativeButton("إلغاء", null)
+            .setPositiveButton("استعادة") { _, _ ->
+                try {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        vaultKey = repository.restoreBackup(stream, input.text.toString())
+                    } ?: throw IllegalStateException("تعذر قراءة النسخة الاحتياطية")
+                    status.text = "تمت استعادة الخزنة وفتحها"
+                    refreshItems()
+                    toast("تم التحقق من النسخة المشفّرة واستعادة ملفات الخزنة.")
+                } catch (e: Exception) {
+                    toast("فشلت الاستعادة: ${e.localizedMessage}")
+                }
+            }.show()
+    }
+
+    private fun exportFullBackup(uri: Uri) {
+        val key = vaultKey ?: return
+        try {
+            contentResolver.openOutputStream(uri)?.use { output -> repository.backup(output, key) }
+                ?: throw IllegalStateException("تعذر إنشاء ملف النسخة الاحتياطية")
+            toast("تم تصدير نسخة خزنة كاملة ومشفّرة.")
+        } catch (e: Exception) { toast("فشل تصدير النسخة: ${e.localizedMessage}") }
     }
 
     private fun importFile(uri: Uri) {

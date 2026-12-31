@@ -41,6 +41,36 @@ class VaultRepository(context: Context) {
         return key
     }
 
+
+    fun backup(output: OutputStream, key: SecretKey) {
+        val salt = preferences.getString("salt", null)?.let(VaultCrypto::decode)
+            ?: throw IllegalStateException("Vault salt missing")
+        val verifier = preferences.getString("verifier", null)?.let(VaultCrypto::decode)
+            ?: throw IllegalStateException("Vault verifier missing")
+        VaultBackup.export(directory, salt, verifier, key, output)
+    }
+
+    fun restoreBackup(input: InputStream, password: String): SecretKey {
+        var restoredKey: SecretKey? = null
+        VaultBackup.restore(input, password, directory) { salt, verifier ->
+            val candidate = VaultCrypto.deriveKey(password, salt)
+            if (isConfigured()) {
+                val currentSalt = preferences.getString("salt", null)?.let(VaultCrypto::decode)
+                val currentVerifier = preferences.getString("verifier", null)?.let(VaultCrypto::decode)
+                require(currentSalt?.contentEquals(salt) == true && currentVerifier?.contentEquals(verifier) == true) {
+                    "هذه النسخة تخص خزنة أخرى. استعدها على تثبيت جديد أو خزنة فارغة."
+                }
+            } else {
+                check(preferences.edit().putString("salt", VaultCrypto.encode(salt))
+                    .putString("verifier", VaultCrypto.encode(verifier)).commit()) {
+                    "تعذر حفظ إعدادات الخزنة المستعادة"
+                }
+            }
+            restoredKey = candidate
+        }
+        return restoredKey ?: throw IllegalStateException("Restore did not complete")
+    }
+
     fun displayName(uri: Uri): String {
         var name: String? = null
         app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->

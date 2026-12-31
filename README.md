@@ -1,37 +1,38 @@
 # LockMyFile (Android)
 
-LockMyFile is an Android 9+ (API 28+) private file vault. The current build targets Android 16 / API 36 and packages ARM64 (arm64-v8a) only.
+Android 9+ (API 28+) private file vault. The current build targets API 36 and packages ARM64 (arm64-v8a) only.
 
-## Vault features
-
-- First-run vault setup with a password of at least 10 characters and password confirmation.
+## Vault
 - Password-based 256-bit key derivation using PBKDF2-HMAC-SHA-256 with a per-vault random salt and 240,000 iterations.
-- File contents encrypted using AES-256-GCM with a fresh 96-bit nonce for each file and a 128-bit authentication tag.
+- File contents encrypted using AES-256-GCM with a fresh 96-bit nonce and a 128-bit authentication tag.
 - File names, MIME types, sizes and timestamps stored as authenticated encrypted metadata.
-- Import through Android's Storage Access Framework; no broad storage permission is requested.
-- List vault entries, export/decrypt a selected file through the system document picker, and permanently remove an entry from the app's vault directory.
-- Vault files are stored in the app-private files directory. Android application backup is disabled.
+- Import through Android Storage Access Framework; no broad storage permission is requested.
+- List vault entries, export/decrypt a selected file through the system document picker, and remove encrypted entries.
+
+## Full encrypted backup and restore
+- Export the complete vault as one .lmfbackup file. The archive contains encrypted vault records and is additionally encrypted/authenticated as a whole with AES-256-GCM.
+- Backup header carries the vault salt and password verifier, not the password or plaintext filenames.
+- The Android document picker can expose internal storage, SD cards, USB OTG volumes and cloud document providers such as Google Drive, OneDrive and Dropbox when their provider apps are installed and signed in.
+- Restore checks the backup password, authenticates the full archive, validates entry names and encrypted metadata, then restores encrypted vault records. A fresh installation can restore before creating a new vault.
+- Restore into an already-configured vault is allowed only when its salt and verifier match the backup. A backup from another vault must be restored on a fresh app installation; unrelated vaults are not merged.
+- The backup password is the original vault password. There is no password recovery.
+
+The backup is encrypted before it is written to the selected destination. Temporary ZIP/encrypted files are created inside the app-private vault directory and removed afterward. Cloud availability depends on the installed Android document-provider app and network. This version provides manual user-selected backup/restore; automatic scheduled cloud sync is not implemented.
 
 ## Screen capture protection
-
-The app sets Android `FLAG_SECURE` on its main window. This blocks ordinary screenshots, screen recording and task-switcher previews while the app window is visible. Android/OEM privileged tools and external cameras are outside the app's control.
+The app sets Android FLAG_SECURE to block ordinary screenshots, screen recording and task-switcher previews while its window is visible. Privileged OEM tools and external cameras are outside the app's control.
 
 ## Uninstall protection limitation
+Android does not let an ordinary consumer app make itself impossible to uninstall. setUninstallBlocked is called only when the app is provisioned as Device Owner by an authorized administrator. Without that management enrollment, users and the operating system can uninstall normally.
 
-Android does not let an ordinary consumer app make itself impossible to uninstall. This build calls `DevicePolicyManager.setUninstallBlocked` only when the app has already been provisioned as the **Device Owner** by an authorized administrator. Device-owner provisioning is intended for fully managed devices and normally requires a clean/factory-reset device and enterprise/ADB provisioning. Without that management enrollment, users and the operating system can uninstall the app normally. Do not provision a personal device as device owner unless you understand the management and recovery implications.
+## Security notes
+The vault password is not recoverable. If lost, encrypted files and backups cannot be decrypted. Individual file exports are plaintext at the destination selected by the user and are no longer protected by the vault. Deletion is not guaranteed forensic secure erase on flash storage.
 
-## Important security notes
-
-The vault password is not recoverable. If it is lost, encrypted files cannot be decrypted. Decrypted exports are written to the destination selected by the user and are no longer protected by the vault after export. Deleting a file removes its encrypted app-private copy; flash storage wear-leveling means this is not a guaranteed forensic secure erase.
-
-The encryption implementation verifies the GCM authentication tag into a private temporary file before releasing plaintext to the export destination. This initial implementation has not been independently audited.
+The encryption implementation has not been independently audited. Test backups and restores before relying on them as the only copy.
 
 ## Build
-
 Requirements: JDK 17, Android SDK 36 and Gradle 8.11.1.
 
-```bash
-gradle --no-daemon assembleDebug assembleRelease
-```
+    gradle --no-daemon assembleDebug assembleRelease
 
 GitHub Actions builds debug and release ARM64 APKs and uploads them as workflow artifacts.
