@@ -1,9 +1,12 @@
 package com.lockmyfile.app
 
 import android.app.AlertDialog
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -32,8 +35,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Blocks screenshots, screen recording and task-switcher previews for this window.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        applyManagedUninstallProtection()
         buildUi()
         if (repository.isConfigured()) showUnlockDialog() else showSetupDialog()
+    }
+
+    private fun applyManagedUninstallProtection() {
+        val dpm = getSystemService(DevicePolicyManager::class.java)
+        if (dpm.isDeviceOwnerApp(packageName)) {
+            try {
+                dpm.setUninstallBlocked(ComponentName(this, VaultAdminReceiver::class.java), packageName, true)
+            } catch (_: SecurityException) {
+                // The platform/management policy may reject a policy update; never crash the vault.
+            }
+        }
     }
 
     override fun onDestroy() {
