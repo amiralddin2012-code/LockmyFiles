@@ -21,6 +21,7 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
+    private lateinit var vaultTitle: TextView
     private lateinit var listContainer: LinearLayout
     private val repository by lazy { VaultRepository(this) }
     private var vaultKey: javax.crypto.SecretKey? = null
@@ -261,6 +262,119 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+
+    private fun beginAuthentication() {
+        val methods = repository.authMethods().filter { it == "password" || (it == "pin" && repository.hasPin()) || (it == "biometric" && repository.hasBiometric()) }
+        if (methods.isEmpty()) { toast("لا توجد وسيلة فتح مفعّلة."); return }
+        if (repository.isDualProtection()) {
+            if (methods.size < 2) { toast("الحماية المزدوجة تتطلب وسيلتين مفعّلتين."); return }
+            authenticateSequence(methods.take(2), 0, null)
+        } else {
+            showAlternativeUnlock(methods)
+        }
+    }
+
+    private fun showAlternativeUnlock(methods: List<String>) {
+        val labels = methods.map { when (it) { "password" -> "كلمة المرور"; "pin" -> "رقم PIN"; else -> "بصمة الأصابع" } }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("اختر طريقة فتح الخزنة")
+            .setItems(labels) { _, index -> authenticateSequence(listOf(methods[index]), 0, null) }
+            .setNegativeButton("إغلاق التطبيق") { _, _ -> finish() }.show()
+    }
+
+    private fun authenticateSequence(methods: List<String>, index: Int, firstKey: javax.crypto.SecretKey?) {
+        if (index >= methods.size) {
+            vaultKey = firstKey
+            status.text = "الخزنة مفتوحة ومحمية"
+            refreshItems()
+            return
+        }
+        val method = methods[index]
+        when (method) {
+            "password" -> {
+                val field = android.widget.EditText(this).apply { hint = "كلمة المرور"; inputType = 129 }
+                AlertDialog.Builder(this).setTitle(if (index == 0) "أدخل كلمة المرور" else "التحقق الثاني: كلمة المرور")
+                    .setView(field).setCancelable(false).setNegativeButton("إلغاء", null)
+                    .setPositiveButton("متابعة") { _, _ ->
+                        try {
+                            val key = repository.unlock(field.text.toString())
+                            if (firstKey != null && !firstKey.encoded.contentEquals(key.encoded)) throw SecurityException("Factor mismatch")
+                            authenticateSequence(methods, index + 1, key)
+                        } catch (_: Exception) { toast("كلمة المرور غير صحيحة."); showUnlockDialog() }
+                    }.show()
+            }
+            "pin" -> {
+                val field = android.widget.EditText(this).apply { hint = "رقم PIN"; inputType = 2 }
+                AlertDialog.Builder(this).setTitle(if (index == 0) "أدخل رقم PIN" else "التحقق الثاني: PIN")
+                    .setView(field).setCancelable(false).setNegativeButton("إلغاء", null)
+                    .setPositiveButton("متابعة") { _, _ ->
+                        try {
+                            val key = repository.unlockWithPin(field.text.toString())
+                            if (firstKey != null && !firstKey.encoded.contentEquals(key.encoded)) throw SecurityException("Factor mismatch")
+                            authenticateSequence(methods, index + 1, key)
+                        } catch (_: Exception) { toast("رقم PIN غير صحيح."); showUnlockDialog() }
+                    }.show()
+            }
+            "biometric" -> authenticateBiometricForUnlock { key ->
+                if (firstKey != null && !firstKey.encoded.contentEquals(key.encoded)) {
+                    toast("فشل التحقق المزدوج: بيانات الاعتماد لا تطابق الخزنة.")
+                    showUnlockDialog()
+                } else authenticateSequence(methods, index + 1, key)
+            }
+        }
+    }
+
+    private fun securitySettings() {
+        val labels = arrayOf("كلمة المرور", "رقم PIN", "بصمة الأصابع")
+        val keys = arrayOf("password", "pin", "biometric")
+        val selected = repository.authMethods().toMutableSet()
+        val checked = BooleanArray(3) { keys[it] in selected }
+        AlertDialog.Builder(this).setTitle("طرق فتح القفل — يكفي أي خيار")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                if (isChecked) selected.add(keys[which]) else selected.remove(keys[which])
+            }.setPositiveButton("حفظ") { _, _ ->
+                try {
+                    require(selected.isNotEmpty()) { "يجب تفعيل طريقة واحدة على الأقل." }
+                    repository.setAuthMethods(selected)
+                    toast("تم حفظ طرق فتح القفل.")
+                    showDualProtectionSetting()
+                } catch (e: Exception) { toast(e.message ?: "تعذر حفظ الإعدادات.") }
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun showDualProtectionSetting() {
+        val enabled = android.widget.CheckBox(this).apply {
+            text = "تفعيل الحماية المزدوجة (يتطلب عاملين متتاليين)"
+            isChecked = repository.isDualProtection()
+        }
+        AlertDialog.Builder(this).setTitle("الحماية المزدوجة")
+            .setMessage("عند التفعيل يجب اجتياز وسيلتين مختلفتين في كل مرة. عند الإيقاف تكفي أي وسيلة من الطرق المحددة.")
+            .setView(enabled).setPositiveButton("حفظ") { _, _ ->
+                try { repository.setDualProtection(enabled.isChecked); toast("تم تحديث سياسة الحماية.") }
+                catch (e: Exception) { toast(e.message ?: "فعّل وسيلتين على الأقل أولاً.") }
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun authenticateBiometricForUnlock(onSuccess: (javax.crypto.SecretKey) -> Unit) {
+        try {
+            val cipher = repository.biometricDecryptCipher()
+            val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    try {
+                        val key = repository.unlockWithBiometric(result.cryptoObject?.cipher ?: return)
+                        onSuccess(key)
+                    } catch (_: Exception) { toast("تعذرت مصادقة البصمة."); showUnlockDialog() }
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    toast("فشلت المصادقة الحيوية: $errString")
+                    showUnlockDialog()
+                }
+            })
+            prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("فتح lockmyfiles")
+                .setSubtitle("استخدم بصمة الأصابع").setNegativeButtonText("إلغاء").build(),
+                BiometricPrompt.CryptoObject(cipher))
+        } catch (e: Exception) { toast("البصمة غير متاحة: " + e.localizedMessage); showUnlockDialog() }
+    }
+
     private fun showPinUnlockDialog() {
         val pin = android.widget.EditText(this).apply { hint = "PIN"; inputType = 2 }
         AlertDialog.Builder(this).setTitle("فتح باستخدام PIN").setView(pin)
@@ -279,7 +393,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsDialog() {
-        val options = arrayOf("تسمية الخزنة", "إعداد رقم PIN", "تفعيل البصمة", "تصدير نسخة مشفرة إلى التخزين أو السحابة",
+        val options = arrayOf("قفل الحماية: طرق الفتح والحماية المزدوجة", "تسمية الخزنة", "إعداد رقم PIN", "تفعيل البصمة", "تصدير نسخة مشفرة إلى التخزين أو السحابة",
             "اللغة", "الثيم", "مشاركة التطبيق", "أعجبني التطبيق", "تبرع لنا", "حول التطبيق", "اتصل بنا")
         AlertDialog.Builder(this).setTitle("إعدادات lockmyfiles").setItems(options) { _, i ->
             when (i) {
