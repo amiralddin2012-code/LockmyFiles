@@ -14,14 +14,10 @@ android {
         versionCode = 2
         versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // Publish and package only 64-bit ARM native libraries.
-        ndk {
-            abiFilters += setOf("arm64-v8a")
-        }
     }
 
     // Produce an ARM64-only APK (no universal or 32-bit APK).
+    // ABI filtering is configured here only; do not duplicate it in ndk.abiFilters.
     splits {
         abi {
             isEnable = true
