@@ -428,29 +428,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsDialog() {
-        val options = arrayOf("قفل الحماية: طرق الفتح والحماية المزدوجة", "تسمية الخزنة", "إعداد رقم PIN", "تفعيل البصمة",
-            "تصدير نسخة مشفرة إلى التخزين أو السحابة", "اللغة", "الثيم", "مشاركة التطبيق", "أعجبني التطبيق",
-            "تبرع لنا", "حول التطبيق", "اتصل بنا")
-        AlertDialog.Builder(this).setTitle("إعدادات lockmyfiles").setItems(options) { _, i ->
-            when (i) {
-                0 -> securitySettings()
-                1 -> renameVault()
-                2 -> configurePin()
-                3 -> if (vaultKey != null) authenticateBiometric(true) else toast("افتح الخزنة أولاً.")
-                4 -> if (requireUnlocked()) backupExportPicker.launch("lockmyfiles-backup.lmfbackup")
-                5 -> chooseLanguage()
-                6 -> chooseTheme()
-                7 -> shareApp()
-                8 -> rateApp()
-                9 -> startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://www.buymeacoffee.com/")))
-                10 -> AlertDialog.Builder(this).setTitle("حول lockmyfiles").setMessage("خزنة ملفات محلية بتشفير AES-256-GCM ونسخ احتياطية مشفرة.")
-                    .setPositiveButton("حسناً", null).show()
-                11 -> startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, Uri.parse("mailto:"))
-                    .putExtra(android.content.Intent.EXTRA_SUBJECT, "lockmyfiles support"))
-            }
-        }.setNegativeButton("إغلاق", null).show()
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(20), dp(18), dp(16)); setBackgroundColor(0xFF0F172A.toInt()) }
+        root.addView(actionButton("رجوع") { if (vaultKey == null) buildUi() else showVaultScreen() })
+        root.addView(TextView(this).apply { text = "إعدادات lockmyfiles"; textSize = 24f; gravity = Gravity.CENTER; setTextColor(-1) }, matchWrap())
+        val options = arrayOf("طرق فتح القفل والحماية المزدوجة", "تسمية الخزنة", "إعداد PIN", "تفعيل البصمة", "تصدير نسخة مشفرة", "استعادة نسخة مشفرة", "اللغة", "الثيم", "مشاركة التطبيق", "تقييم التطبيق", "تبرع لنا", "حول التطبيق", "اتصل بنا")
+        val actions: List<() -> Unit> = listOf(
+            { securitySettings() }, { renameVault() }, { configurePin() },
+            { if (vaultKey != null) authenticateBiometric(true) else toast("افتح الخزنة أولاً") },
+            { if (requireUnlocked()) backupExportPicker.launch("lockmyfiles-backup.lmfbackup") },
+            { backupImportPicker.launch(arrayOf("*/*")) }, { chooseLanguage() }, { chooseTheme() },
+            { shareApp() }, { rateApp() },
+            { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://www.buymeacoffee.com/"))) },
+            { AlertDialog.Builder(this).setTitle("حول lockmyfiles").setMessage("خزنة ملفات محلية بتشفير AES-256-GCM.").setPositiveButton("حسناً", null).show() },
+            { startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, Uri.parse("mailto:")).putExtra(android.content.Intent.EXTRA_SUBJECT, "lockmyfiles support")) }
+        )
+        options.forEachIndexed { index, label -> root.addView(actionButton(label) { actions[index]() }, matchWrap()) }
+        setContentView(ScrollView(this).apply { addView(root) })
     }
-
 
     private fun manageVaults() {
         val profiles = VaultRegistry.all(this)
