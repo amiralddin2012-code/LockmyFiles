@@ -163,8 +163,7 @@ class MainActivity : AppCompatActivity() {
                     contentResolver.openInputStream(uri)?.use { stream ->
                         vaultKey = repository.restoreBackup(stream, input.text.toString())
                     } ?: throw IllegalStateException("تعذر قراءة النسخة الاحتياطية")
-                    status.text = "تمت استعادة الخزنة وفتحها"
-                    refreshItems()
+                    showVaultScreen()
                     toast("تم التحقق من النسخة المشفّرة واستعادة ملفات الخزنة.")
                 } catch (e: Exception) {
                     toast("فشلت الاستعادة: ${e.localizedMessage}")
@@ -371,7 +370,7 @@ class MainActivity : AppCompatActivity() {
         val pin = android.widget.EditText(this).apply { hint = "PIN"; inputType = 2 }
         AlertDialog.Builder(this).setTitle("فتح باستخدام PIN").setView(pin)
             .setNegativeButton("إلغاء", null).setPositiveButton("فتح") { _, _ ->
-                try { vaultKey = repository.unlockWithPin(pin.text.toString()); status.text = "الخزنة مفتوحة"; refreshItems() }
+                try { vaultKey = repository.unlockWithPin(pin.text.toString()); showVaultScreen() }
                 catch (_: Exception) { toast("رقم PIN غير صحيح.") }
             }.show()
     }
@@ -513,7 +512,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     repository.setVaultName(field.text.toString())
                     VaultRegistry.rename(this, activeVaultId, field.text.toString())
-                    vaultTitle.text = repository.vaultName()
+                    if (::vaultTitle.isInitialized) vaultTitle.text = repository.vaultName()
                     toast("تم تحديث اسم الخزنة.")
                 }
                 catch (_: Exception) { toast("الاسم مطلوب، والحد الأقصى 40 حرفاً.") }
@@ -537,7 +536,7 @@ class MainActivity : AppCompatActivity() {
                     val authenticated = result.cryptoObject?.cipher ?: return
                     try {
                         if (enrol) { repository.saveBiometricKey(authenticated, vaultKey ?: return); toast("تم تفعيل البصمة.") }
-                        else { vaultKey = repository.unlockWithBiometric(authenticated); status.text = "الخزنة مفتوحة بالبصمة"; refreshItems() }
+                        else { vaultKey = repository.unlockWithBiometric(authenticated); showVaultScreen() }
                     } catch (e: Exception) { toast("فشلت المصادقة: " + e.localizedMessage) }
                 }
             })
