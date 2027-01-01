@@ -17,6 +17,7 @@ class VaultRepository(context: Context, private val vaultId: String = "default")
     private val app = context.applicationContext
     private val preferences = app.getSharedPreferences(if (vaultId == "default") "vault_config" else "vault_config_$vaultId", Context.MODE_PRIVATE)
     private val directory = File(app.filesDir, if (vaultId == "default") "encrypted_vault" else "encrypted_vault_$vaultId").apply { mkdirs() }
+    private val biometricAlias = if (vaultId == "default") "lockmyfiles_biometric" else "lockmyfiles_biometric_$vaultId"
 
     fun isConfigured(): Boolean = preferences.contains("salt") && preferences.contains("verifier")
 
@@ -48,7 +49,7 @@ class VaultRepository(context: Context, private val vaultId: String = "default")
 
     private fun biometricKey(): javax.crypto.SecretKey {
         val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey("lockmyfiles_biometric", null) as? javax.crypto.SecretKey)?.let { return it }
+        (store.getKey(biometricAlias, null) as? javax.crypto.SecretKey)?.let { return it }
         val generator = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val builder = android.security.keystore.KeyGenParameterSpec.Builder(
             "lockmyfiles_biometric",
