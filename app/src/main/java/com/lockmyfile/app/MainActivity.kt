@@ -26,7 +26,7 @@ class MainActivity : AppCompatActivity() {
     private val repository by lazy { VaultRepository(this) }
     private var vaultKey: javax.crypto.SecretKey? = null
     private var pendingExport: VaultItem? = null
-    private lateinit var vaultTitle: TextView
+
     private var selectedCategory = "الكل"
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
