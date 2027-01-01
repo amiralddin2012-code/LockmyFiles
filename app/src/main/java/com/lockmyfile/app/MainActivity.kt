@@ -14,6 +14,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import java.io.OutputStream
 import java.util.Locale
 
@@ -23,6 +25,8 @@ class MainActivity : AppCompatActivity() {
     private val repository by lazy { VaultRepository(this) }
     private var vaultKey: javax.crypto.SecretKey? = null
     private var pendingExport: VaultItem? = null
+    private lateinit var vaultTitle: TextView
+    private var selectedCategory = "الكل"
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importFile(uri)
@@ -142,7 +146,10 @@ class MainActivity : AppCompatActivity() {
                     toast("كلمة المرور غير صحيحة أو تعذر فتح الخزنة.")
                     showUnlockDialog()
                 }
-            }.setNegativeButton("إغلاق التطبيق") { _, _ -> finish() }.show()
+            }
+        if (repository.hasPin()) builder.setNeutralButton("فتح برقم PIN") { _, _ -> showPinUnlockDialog() }
+        builder.setNegativeButton("إغلاق التطبيق") { _, _ -> finish() }.show()
+        if (repository.hasBiometric()) authenticateBiometric(false)
     }
 
     private fun passwordFields(): Triple<LinearLayout, () -> String, () -> String> {
@@ -213,7 +220,7 @@ class MainActivity : AppCompatActivity() {
                 text = "الخزنة فارغة. استورد ملفاً للبدء."; setTextColor(0xFFCBD5E1.toInt())
                 setPadding(0, dp(12), 0, dp(12))
             })
-            items.forEach { item ->
+            items.filter { selectedCategory == "الكل" || it.category == selectedCategory }.forEach { item ->
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10))
                     setBackgroundColor(0xFF1E293B.toInt())
@@ -223,7 +230,7 @@ class MainActivity : AppCompatActivity() {
                 }, matchWrap())
                 card.addView(TextView(this).apply {
                     val sizeText = if (item.size >= 0) String.format(Locale.getDefault(), "%,d بايت", item.size) else "حجم غير معروف"
-                    text = "$sizeText • ${item.mime}"; textSize = 12f; setTextColor(0xFF94A3B8.toInt())
+                    text = "${item.category} • $sizeText • ${item.mime}"; textSize = 12f; setTextColor(0xFF94A3B8.toInt())
                     setPadding(0, dp(4), 0, dp(4))
                 }, matchWrap())
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -247,6 +254,109 @@ class MainActivity : AppCompatActivity() {
             toast("تعذر قراءة محتويات الخزنة: ${e.localizedMessage}")
             lockVault()
         }
+    }
+
+
+    private fun showPinUnlockDialog() {
+        val pin = android.widget.EditText(this).apply { hint = "PIN"; inputType = 2 }
+        AlertDialog.Builder(this).setTitle("فتح باستخدام PIN").setView(pin)
+            .setNegativeButton("إلغاء", null).setPositiveButton("فتح") { _, _ ->
+                try { vaultKey = repository.unlockWithPin(pin.text.toString()); status.text = "الخزنة مفتوحة"; refreshItems() }
+                catch (_: Exception) { toast("رقم PIN غير صحيح.") }
+            }.show()
+    }
+
+    private fun showCategoryPicker() {
+        val categories = arrayOf("الكل", "صور", "فيديو", "صوتيات", "مستندات", "أرشيفات", "أخرى")
+        AlertDialog.Builder(this).setTitle("تصنيف الملفات")
+            .setSingleChoiceItems(categories, categories.indexOf(selectedCategory)) { dialog, which ->
+                selectedCategory = categories[which]; dialog.dismiss(); refreshItems()
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun showSettingsDialog() {
+        val options = arrayOf("تسمية الخزنة", "إعداد رقم PIN", "تفعيل البصمة", "تصدير نسخة مشفرة إلى التخزين أو السحابة",
+            "اللغة", "الثيم", "مشاركة التطبيق", "أعجبني التطبيق", "تبرع لنا", "حول التطبيق", "اتصل بنا")
+        AlertDialog.Builder(this).setTitle("إعدادات lockmyfiles").setItems(options) { _, i ->
+            when (i) {
+                0 -> renameVault()
+                1 -> configurePin()
+                2 -> if (vaultKey != null) authenticateBiometric(true) else toast("افتح الخزنة أولاً.")
+                3 -> if (requireUnlocked()) backupExportPicker.launch("lockmyfiles-backup.lmfbackup")
+                4 -> chooseLanguage()
+                5 -> chooseTheme()
+                6 -> shareApp()
+                7 -> rateApp()
+                8 -> startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://www.buymeacoffee.com/")))
+                9 -> AlertDialog.Builder(this).setTitle("حول lockmyfiles").setMessage("خزنة ملفات محلية بتشفير AES-256-GCM ونسخ احتياطية مشفرة.")
+                    .setPositiveButton("حسناً", null).show()
+                10 -> startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+                    .putExtra(android.content.Intent.EXTRA_SUBJECT, "lockmyfiles support"))
+            }
+        }.setNegativeButton("إغلاق", null).show()
+    }
+
+    private fun renameVault() {
+        val field = android.widget.EditText(this).apply { setText(repository.vaultName()); hint = "اسم الخزنة" }
+        AlertDialog.Builder(this).setTitle("تسمية الخزنة").setView(field).setNegativeButton("إلغاء", null)
+            .setPositiveButton("حفظ") { _, _ ->
+                try { repository.setVaultName(field.text.toString()); vaultTitle.text = repository.vaultName(); toast("تم تحديث الاسم.") }
+                catch (_: Exception) { toast("الاسم مطلوب، والحد الأقصى 40 حرفاً.") }
+            }.show()
+    }
+
+    private fun configurePin() {
+        val field = android.widget.EditText(this).apply { hint = "PIN من 6 أرقام على الأقل"; inputType = 2 }
+        AlertDialog.Builder(this).setTitle("إعداد PIN").setView(field).setNegativeButton("إلغاء", null)
+            .setPositiveButton("حفظ") { _, _ ->
+                try { repository.setPin(field.text.toString(), vaultKey ?: error("locked")); toast("تم إعداد PIN.") }
+                catch (e: Exception) { toast("تعذر إعداد PIN: " + e.localizedMessage) }
+            }.show()
+    }
+
+    private fun authenticateBiometric(enrol: Boolean) {
+        try {
+            val cipher = if (enrol) repository.biometricEncryptCipher() else repository.biometricDecryptCipher()
+            val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val authenticated = result.cryptoObject?.cipher ?: return
+                    try {
+                        if (enrol) { repository.saveBiometricKey(authenticated, vaultKey ?: return); toast("تم تفعيل البصمة.") }
+                        else { vaultKey = repository.unlockWithBiometric(authenticated); status.text = "الخزنة مفتوحة بالبصمة"; refreshItems() }
+                    } catch (e: Exception) { toast("فشلت المصادقة: " + e.localizedMessage) }
+                }
+            })
+            val info = BiometricPrompt.PromptInfo.Builder().setTitle("مصادقة lockmyfiles")
+                .setSubtitle(if (enrol) "تفعيل فتح الخزنة بالبصمة" else "فتح الخزنة بالبصمة")
+                .setNegativeButtonText("إلغاء").build()
+            prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+        } catch (e: Exception) { toast("البصمة غير متاحة: " + e.localizedMessage) }
+    }
+
+    private fun chooseLanguage() {
+        AlertDialog.Builder(this).setTitle("لغة التطبيق").setItems(arrayOf("العربية", "English")) { _, i ->
+            getSharedPreferences("ui_settings", MODE_PRIVATE).edit().putString("language", if (i == 0) "ar" else "en").apply()
+            toast("حُفظ اختيار اللغة. استكمال الترجمة الكاملة ضمن تحديث الواجهة.")
+        }.setNegativeButton("إغلاق", null).show()
+    }
+
+    private fun chooseTheme() {
+        AlertDialog.Builder(this).setTitle("ثيم التطبيق").setItems(arrayOf("أزرق ليلي", "أسود فاخر", "فاتح")) { _, i ->
+            getSharedPreferences("ui_settings", MODE_PRIVATE).edit().putInt("theme_choice", i).apply()
+            toast("حُفظ الثيم؛ سيُطبّق عند إعادة التشغيل.")
+        }.setNegativeButton("إغلاق", null).show()
+    }
+
+    private fun shareApp() {
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, "جرّب lockmyfiles لحماية ملفاتك وتشفيرها.")
+        }
+        startActivity(android.content.Intent.createChooser(intent, "مشاركة lockmyfiles"))
+    }
+
+    private fun rateApp() {
+        try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("market://details?id=" + packageName))) }
+        catch (_: Exception) { toast("التطبيق غير منشور على Google Play حالياً.") }
     }
 
     private fun renderLocked() {
