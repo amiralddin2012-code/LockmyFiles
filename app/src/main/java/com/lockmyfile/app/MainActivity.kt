@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingExport: VaultItem? = null
 
     private var selectedCategory = "الكل"
+    private val selectedItemIds = linkedSetOf<String>()
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importFile(uri)
@@ -229,8 +230,10 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10))
                     setBackgroundColor(0xFF1E293B.toInt())
                 }
-                card.addView(TextView(this).apply {
+                card.addView(android.widget.CheckBox(this).apply {
                     text = item.name; textSize = 16f; setTextColor(0xFFFFFFFF.toInt())
+                    isChecked = item.id in selectedItemIds
+                    setOnCheckedChangeListener { _, checked -> if (checked) selectedItemIds.add(item.id) else selectedItemIds.remove(item.id) }
                 }, matchWrap())
                 card.addView(TextView(this).apply {
                     val sizeText = if (item.size >= 0) String.format(Locale.getDefault(), "%,d بايت", item.size) else "حجم غير معروف"
