@@ -52,7 +52,7 @@ class VaultRepository(context: Context, private val vaultId: String = "default")
         (store.getKey(biometricAlias, null) as? javax.crypto.SecretKey)?.let { return it }
         val generator = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val builder = android.security.keystore.KeyGenParameterSpec.Builder(
-            "lockmyfiles_biometric",
+            biometricAlias,
             android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
         ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -192,6 +192,12 @@ class VaultRepository(context: Context, private val vaultId: String = "default")
                     json.optString("mime", "application/octet-stream"), json.optLong("size", -1),
                     json.optLong("createdAt", 0), json.optString("category", categoryFor(json.optString("mime", ""))))
             }?.sortedByDescending { it.createdAt } ?: emptyList()
+
+    fun decryptToFile(item: VaultItem, destination: File, key: SecretKey) {
+        val encrypted = File(directory, "${item.id}.data")
+        require(encrypted.isFile) { "Encrypted file is missing" }
+        VaultCrypto.decryptVerified(encrypted, destination, key)
+    }
 
     fun export(item: VaultItem, output: OutputStream, key: SecretKey) {
         val encrypted = File(directory, "${item.id}.data")
