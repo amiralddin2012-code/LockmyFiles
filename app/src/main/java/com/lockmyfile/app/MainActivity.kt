@@ -9,6 +9,8 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ImageView
+import android.widget.VideoView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -84,6 +86,7 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(vaultTitle, matchWrap())
         root.addView(actionButton("إدارة الخزنات") { manageVaults() })
+        root.addView(actionButton("الإعدادات") { showSettingsDialog() })
         root.addView(TextView(this).apply {
             text = "خزنة ملفات خاصة ومشفّرة"; textSize = 15f; gravity = Gravity.CENTER
             setTextColor(0xFF94A3B8.toInt()); setPadding(0, dp(8), 0, dp(18))
@@ -97,7 +100,7 @@ class MainActivity : AppCompatActivity() {
             if (requireUnlocked()) importPicker.launch(arrayOf("*/*"))
         })
         root.addView(actionButton("تصدير نسخة احتياطية مشفّرة كاملة") {
-            if (requireUnlocked()) backupExportPicker.launch("LockMyFile-Backup.lmfbackup")
+            if (requireUnlocked()) backupExportPicker.launch("lockmyfiles-Backup.lmfbackup")
         })
         root.addView(actionButton("استيراد / استعادة نسخة خزنة مشفّرة") {
             backupImportPicker.launch(arrayOf("*/*"))
@@ -106,6 +109,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(actionButton("فتح الخزنة") {
             if (vaultKey == null) showUnlockDialog() else refreshItems()
         })
+        root.addView(actionButton("فرز وتصنيف الملفات") { showCategoryPicker() })
         root.addView(TextView(this).apply {
             text = "الملفات المحفوظة"; textSize = 18f; setTextColor(0xFFFFFFFF.toInt())
             setPadding(0, dp(22), 0, dp(10))
@@ -234,6 +238,10 @@ class MainActivity : AppCompatActivity() {
                     setPadding(0, dp(4), 0, dp(4))
                 }, matchWrap())
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                actions.addView(Button(this).apply {
+                    text = "معاينة"; isAllCaps = false
+                    setOnClickListener { previewItem(item) }
+                }, LinearLayout.LayoutParams(0, dp(48), 1f))
                 actions.addView(Button(this).apply {
                     text = "تصدير"; isAllCaps = false
                     setOnClickListener { pendingExport = item; exportPicker.launch(item.name) }
@@ -377,6 +385,49 @@ class MainActivity : AppCompatActivity() {
                 try { vaultKey = repository.unlockWithPin(pin.text.toString()); status.text = "الخزنة مفتوحة"; refreshItems() }
                 catch (_: Exception) { toast("رقم PIN غير صحيح.") }
             }.show()
+    }
+
+
+    private fun previewItem(item: VaultItem) {
+        val key = vaultKey ?: return toast("افتح الخزنة أولاً.")
+        val mime = item.mime.lowercase(Locale.ROOT)
+        if (!mime.startsWith("image/") && !mime.startsWith("video/")) {
+            toast("المعاينة داخل التطبيق متاحة حالياً للصور والفيديوهات.")
+            return
+        }
+        try {
+            val previewFile = java.io.File(cacheDir, "preview_\${item.id}")
+            repository.decryptToFile(item, previewFile, key)
+            val content = if (mime.startsWith("image/")) {
+                ImageView(this).apply {
+                    setImageURI(Uri.fromFile(previewFile))
+                    adjustViewBounds = true
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setBackgroundColor(0xFF0B1220.toInt())
+                }
+            } else {
+                VideoView(this).apply {
+                    setVideoPath(previewFile.absolutePath)
+                    setOnPreparedListener { player -> player.isLooping = false; start() }
+                }
+            }
+            val dialog = AlertDialog.Builder(this).setTitle(item.name).setView(content)
+                .setPositiveButton("إغلاق") { _, _ ->
+                    if (content is VideoView) content.stopPlayback()
+                    previewFile.delete()
+                }.create()
+            dialog.setOnDismissListener {
+                if (content is VideoView) content.stopPlayback()
+                previewFile.delete()
+            }
+            dialog.show()
+            dialog.window?.setLayout(
+                (resources.displayMetrics.widthPixels * 0.94).toInt(),
+                (resources.displayMetrics.heightPixels * 0.78).toInt()
+            )
+        } catch (e: Exception) {
+            toast("تعذرت معاينة الملف: \${e.localizedMessage}")
+        }
     }
 
     private fun showCategoryPicker() {
