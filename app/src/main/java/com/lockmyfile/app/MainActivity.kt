@@ -140,21 +140,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showUnlockDialog() {
-        val input = android.widget.EditText(this).apply { hint = "كلمة المرور"; inputType = 129 }
-        AlertDialog.Builder(this).setTitle("فتح الخزنة").setView(input).setCancelable(false)
-            .setPositiveButton("فتح") { _, _ ->
-                try {
-                    vaultKey = repository.unlock(input.text.toString())
-                    status.text = "الخزنة مفتوحة ومشفّرة"
-                    refreshItems()
-                } catch (_: Exception) {
-                    toast("كلمة المرور غير صحيحة أو تعذر فتح الخزنة.")
-                    showUnlockDialog()
-                }
-            }
-        if (repository.hasPin()) builder.setNeutralButton("فتح برقم PIN") { _, _ -> showPinUnlockDialog() }
-        builder.setNegativeButton("إغلاق التطبيق") { _, _ -> finish() }.show()
-        if (repository.hasBiometric()) authenticateBiometric(false)
+        AlertDialog.Builder(this).setTitle("فتح الخزنة")
+            .setMessage("اختر طريقة المصادقة المحددة في إعدادات قفل الحماية.")
+            .setCancelable(false)
+            .setPositiveButton("متابعة") { _, _ -> beginAuthentication() }
+            .setNegativeButton("إغلاق التطبيق") { _, _ -> finish() }.show()
     }
 
     private fun passwordFields(): Triple<LinearLayout, () -> String, () -> String> {
@@ -393,22 +383,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsDialog() {
-        val options = arrayOf("قفل الحماية: طرق الفتح والحماية المزدوجة", "تسمية الخزنة", "إعداد رقم PIN", "تفعيل البصمة", "تصدير نسخة مشفرة إلى التخزين أو السحابة",
-            "اللغة", "الثيم", "مشاركة التطبيق", "أعجبني التطبيق", "تبرع لنا", "حول التطبيق", "اتصل بنا")
+        val options = arrayOf("قفل الحماية: طرق الفتح والحماية المزدوجة", "تسمية الخزنة", "إعداد رقم PIN", "تفعيل البصمة",
+            "تصدير نسخة مشفرة إلى التخزين أو السحابة", "اللغة", "الثيم", "مشاركة التطبيق", "أعجبني التطبيق",
+            "تبرع لنا", "حول التطبيق", "اتصل بنا")
         AlertDialog.Builder(this).setTitle("إعدادات lockmyfiles").setItems(options) { _, i ->
             when (i) {
-                0 -> renameVault()
-                1 -> configurePin()
-                2 -> if (vaultKey != null) authenticateBiometric(true) else toast("افتح الخزنة أولاً.")
-                3 -> if (requireUnlocked()) backupExportPicker.launch("lockmyfiles-backup.lmfbackup")
-                4 -> chooseLanguage()
-                5 -> chooseTheme()
-                6 -> shareApp()
-                7 -> rateApp()
-                8 -> startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://www.buymeacoffee.com/")))
-                9 -> AlertDialog.Builder(this).setTitle("حول lockmyfiles").setMessage("خزنة ملفات محلية بتشفير AES-256-GCM ونسخ احتياطية مشفرة.")
+                0 -> securitySettings()
+                1 -> renameVault()
+                2 -> configurePin()
+                3 -> if (vaultKey != null) authenticateBiometric(true) else toast("افتح الخزنة أولاً.")
+                4 -> if (requireUnlocked()) backupExportPicker.launch("lockmyfiles-backup.lmfbackup")
+                5 -> chooseLanguage()
+                6 -> chooseTheme()
+                7 -> shareApp()
+                8 -> rateApp()
+                9 -> startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://www.buymeacoffee.com/")))
+                10 -> AlertDialog.Builder(this).setTitle("حول lockmyfiles").setMessage("خزنة ملفات محلية بتشفير AES-256-GCM ونسخ احتياطية مشفرة.")
                     .setPositiveButton("حسناً", null).show()
-                10 -> startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+                11 -> startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, Uri.parse("mailto:"))
                     .putExtra(android.content.Intent.EXTRA_SUBJECT, "lockmyfiles support"))
             }
         }.setNegativeButton("إغلاق", null).show()
