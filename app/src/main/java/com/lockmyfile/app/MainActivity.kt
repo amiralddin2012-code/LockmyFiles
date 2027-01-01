@@ -73,7 +73,7 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(20))
-            setBackgroundColor(0xFF0F172A.toInt())
+            setBackgroundColor(when (getSharedPreferences("ui_settings", MODE_PRIVATE).getInt("theme_choice", 0)) { 1 -> 0xFF090B10.toInt(); 2 -> 0xFFF1F5F9.toInt(); else -> 0xFF0F172A.toInt() })
         }
         root.addView(TextView(this).apply {
             text = "LockMyFile"; textSize = 28f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
@@ -111,7 +111,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun actionButton(label: String, action: () -> Unit) = Button(this).apply {
-        text = label; isAllCaps = false; setOnClickListener { action() }
+        text = label; isAllCaps = false
+        minHeight = dp(50)
+        setTextColor(0xFFF8FAFC.toInt())
+        backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF155E75.toInt())
+        setOnClickListener { action() }
     }
 
     private fun showSetupDialog() {
