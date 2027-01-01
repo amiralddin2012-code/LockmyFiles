@@ -205,7 +205,30 @@ class VaultRepository(context: Context) {
         }
     }
 
-    private fun categoryFor(mime: String): String = when {\n        mime.startsWith("image/") -> "صور"\n        mime.startsWith("video/") -> "فيديو"\n        mime.startsWith("audio/") -> "صوتيات"\n        mime.contains("pdf") || mime.contains("document") || mime.contains("text") -> "مستندات"\n        mime.contains("zip") || mime.contains("rar") || mime.contains("7z") || mime.contains("archive") -> "أرشيفات"\n        else -> "أخرى"\n    }\n\n    fun delete(item: VaultItem) {
+    private fun categoryFor(mime: String): String = when {
+        mime.startsWith("image/") -> "صور"
+        mime.startsWith("video/") -> "فيديو"
+        mime.startsWith("audio/") -> "صوتيات"
+        mime.contains("pdf") || mime.contains("document") || mime.contains("text") -> "مستندات"
+        mime.contains("zip") || mime.contains("rar") || mime.contains("7z") || mime.contains("archive") -> "أرشيفات"
+        else -> "أخرى"
+    }
+
+    fun authMethods(): Set<String> = preferences.getStringSet("auth_methods", setOf("password"))?.toSet() ?: setOf("password")
+    fun setAuthMethods(methods: Set<String>) {
+        require(methods.isNotEmpty())
+        require(methods.all { it in setOf("password", "pin", "biometric") })
+        require("pin" !in methods || hasPin())
+        require("biometric" !in methods || hasBiometric())
+        preferences.edit().putStringSet("auth_methods", methods).apply()
+    }
+    fun isDualProtection(): Boolean = preferences.getBoolean("dual_protection", false)
+    fun setDualProtection(enabled: Boolean) {
+        if (enabled) require(authMethods().size >= 2) { "Select at least two unlock methods first" }
+        preferences.edit().putBoolean("dual_protection", enabled).apply()
+    }
+
+    fun delete(item: VaultItem) {
         File(directory, "${item.id}.data").delete()
         File(directory, "${item.id}.meta").delete()
     }
