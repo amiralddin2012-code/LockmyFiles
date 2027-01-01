@@ -129,8 +129,7 @@ class MainActivity : AppCompatActivity() {
                     showSetupDialog()
                 } else try {
                     vaultKey = repository.configure(password)
-                    status.text = "الخزنة مفتوحة ومشفّرة"
-                    refreshItems()
+                    showVaultScreen()
                 } catch (e: Exception) { toast("تعذر إنشاء الخزنة: ${e.localizedMessage}") }
             }.setNegativeButton("استعادة نسخة احتياطية") { _, _ ->
                 backupImportPicker.launch(arrayOf("*/*"))
@@ -278,8 +277,7 @@ class MainActivity : AppCompatActivity() {
     private fun authenticateSequence(methods: List<String>, index: Int, firstKey: javax.crypto.SecretKey?) {
         if (index >= methods.size) {
             vaultKey = firstKey
-            status.text = "الخزنة مفتوحة ومحمية"
-            refreshItems()
+            showVaultScreen()
             return
         }
         val method = methods[index]
@@ -504,10 +502,9 @@ class MainActivity : AppCompatActivity() {
                         activeVaultId = id
                         VaultRegistry.setActive(this, id)
                         vaultKey = key
-                        vaultTitle.text = vaultName
-                        status.text = "الخزنة الجديدة مفتوحة ومشفّرة"
                         selectedCategory = "الكل"
-                        refreshItems()
+                        selectedItemIds.clear()
+                        showVaultScreen()
                         toast("تم إنشاء خزنة مستقلة بكلمة مرور ومفتاح تشفير خاصين بها.")
                     } catch (error: Exception) {
                         VaultRegistry.delete(this, id)
@@ -588,13 +585,7 @@ class MainActivity : AppCompatActivity() {
         catch (_: Exception) { toast("التطبيق غير منشور على Google Play حالياً.") }
     }
 
-    private fun renderLocked() {
-        listContainer.removeAllViews()
-        listContainer.addView(TextView(this).apply {
-            text = "افتح الخزنة لعرض الملفات. تبقى الملفات مشفّرة في مساحة التطبيق الخاصة."
-            setTextColor(0xFFCBD5E1.toInt()); setPadding(0, dp(12), 0, dp(12))
-        })
-    }
+    private fun renderLocked() = buildUi()
 
     private fun requireUnlocked(): Boolean {
         if (vaultKey != null) return true
@@ -603,8 +594,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun lockVault() {
         vaultKey = null
-        status.text = "الخزنة مقفلة"
-        renderLocked()
+        selectedItemIds.clear()
+        buildUi()
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
