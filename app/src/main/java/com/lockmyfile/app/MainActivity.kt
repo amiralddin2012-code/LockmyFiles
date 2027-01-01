@@ -77,50 +77,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(20))
-            setBackgroundColor(when (getSharedPreferences("ui_settings", MODE_PRIVATE).getInt("theme_choice", 0)) { 1 -> 0xFF090B10.toInt(); 2 -> 0xFFF1F5F9.toInt(); else -> 0xFF0F172A.toInt() })
-        }
-        vaultTitle = TextView(this).apply {
-            text = repository.vaultName(); textSize = 27f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
-        }
-        root.addView(vaultTitle, matchWrap())
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(20), dp(24), dp(20), dp(20)); setBackgroundColor(0xFF0F172A.toInt()) }
+        root.addView(TextView(this).apply { text = "lockmyfiles"; textSize = 30f; gravity = Gravity.CENTER; setTextColor(-1) }, matchWrap())
+        status = TextView(this).apply { text = "الخزنة مقفلة"; gravity = Gravity.CENTER; setTextColor(0xFFFBBF24.toInt()) }
+        root.addView(status, matchWrap())
+        root.addView(actionButton("فتح الخزنة") { if (vaultKey == null) showUnlockDialog() else showVaultScreen() })
         root.addView(actionButton("إدارة الخزنات") { manageVaults() })
         root.addView(actionButton("الإعدادات") { showSettingsDialog() })
-        root.addView(TextView(this).apply {
-            text = "خزنة ملفات خاصة ومشفّرة"; textSize = 15f; gravity = Gravity.CENTER
-            setTextColor(0xFF94A3B8.toInt()); setPadding(0, dp(8), 0, dp(18))
-        }, matchWrap())
-        status = TextView(this).apply {
-            text = "الخزنة مقفلة"; textSize = 14f; setTextColor(0xFFFBBF24.toInt())
-            setPadding(0, dp(8), 0, dp(12))
-        }
-        root.addView(status, matchWrap())
-        root.addView(actionButton("استيراد ملفات إلى الخزنة") {
-            if (requireUnlocked()) importPicker.launch(arrayOf("*/*"))
-        })
-        root.addView(actionButton("تصدير نسخة احتياطية مشفّرة كاملة") {
-            if (requireUnlocked()) backupExportPicker.launch("lockmyfiles-Backup.lmfbackup")
-        })
-        root.addView(actionButton("استيراد / استعادة نسخة خزنة مشفّرة") {
-            backupImportPicker.launch(arrayOf("*/*"))
-        })
+        setContentView(root)
+    }
+
+    private fun showVaultScreen() {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(20), dp(18), dp(16)); setBackgroundColor(0xFF0F172A.toInt()) }
+        vaultTitle = TextView(this).apply { text = repository.vaultName(); textSize = 23f; gravity = Gravity.CENTER; setTextColor(-1) }
+        root.addView(vaultTitle, matchWrap())
         root.addView(actionButton("قفل الخزنة") { lockVault() })
-        root.addView(actionButton("فتح الخزنة") {
-            if (vaultKey == null) showUnlockDialog() else refreshItems()
-        })
+        root.addView(actionButton("استيراد ملفات") { if (requireUnlocked()) importPicker.launch(arrayOf("*/*")) })
+        root.addView(actionButton("نسخ احتياطي مشفر") { if (requireUnlocked()) backupExportPicker.launch("lockmyfiles-Backup.lmfbackup") })
         root.addView(actionButton("فرز وتصنيف الملفات") { showCategoryPicker() })
-        root.addView(TextView(this).apply {
-            text = "الملفات المحفوظة"; textSize = 18f; setTextColor(0xFFFFFFFF.toInt())
-            setPadding(0, dp(22), 0, dp(10))
-        }, matchWrap())
+        root.addView(actionButton("تحديد الكل / إلغاء التحديد") {
+            val all = repository.list(vaultKey ?: return@actionButton)
+            if (all.isNotEmpty() && all.all { it.id in selectedItemIds }) selectedItemIds.clear() else selectedItemIds.addAll(all.map { it.id })
+            refreshItems()
+        })
+        root.addView(actionButton("حذف المحدد") {
+            val chosen = repository.list(vaultKey ?: return@actionButton).filter { it.id in selectedItemIds }
+            if (chosen.isNotEmpty()) AlertDialog.Builder(this).setTitle("حذف المحدد").setMessage("حذف الملفات المحددة نهائياً؟").setNegativeButton("إلغاء", null).setPositiveButton("حذف") { _, _ -> chosen.forEach { repository.delete(it) }; selectedItemIds.clear(); refreshItems() }.show()
+        })
         listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(ScrollView(this).apply { addView(listContainer) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
-        renderLocked()
+        refreshItems()
     }
-
     private fun actionButton(label: String, action: () -> Unit) = Button(this).apply {
         text = label; isAllCaps = false
         minHeight = dp(50)
