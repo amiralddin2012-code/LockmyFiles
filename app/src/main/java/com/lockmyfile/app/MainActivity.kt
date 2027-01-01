@@ -447,25 +447,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun manageVaults() {
-        val profiles = VaultRegistry.all(this)
-        val labels = profiles.map { profile ->
-            val current = if (profile.id == activeVaultId) " ✓ (الحالية)" else ""
-            profile.name + current
-        }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("خزنات lockmyfiles")
-            .setItems(labels) { _, index ->
-                val selected = profiles[index]
-                if (selected.id != activeVaultId) {
-                    lockVault()
-                    activeVaultId = selected.id
-                    VaultRegistry.setActive(this, selected.id)
-                    vaultTitle.text = repository.vaultName()
-                    status.text = "الخزنة المحددة مقفلة"
-                    showUnlockDialog()
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(20), dp(18), dp(16)); setBackgroundColor(0xFF0F172A.toInt()) }
+        root.addView(actionButton("رجوع") { if (vaultKey == null) buildUi() else showVaultScreen() })
+        root.addView(TextView(this).apply { text = "إدارة الخزنات"; textSize = 24f; gravity = Gravity.CENTER; setTextColor(-1) }, matchWrap())
+        VaultRegistry.all(this).forEach { profile ->
+            root.addView(actionButton((if (profile.id == activeVaultId) "✓ " else "") + profile.name) {
+                if (profile.id != activeVaultId) {
+                    lockVault(); activeVaultId = profile.id; VaultRegistry.setActive(this, profile.id)
+                    selectedItemIds.clear(); selectedCategory = "الكل"; buildUi()
+                    if (repository.isConfigured()) showUnlockDialog() else showSetupDialog()
                 }
-            }
-            .setPositiveButton("إنشاء خزنة جديدة") { _, _ -> createVaultDialog() }
-            .setNegativeButton("إغلاق", null).show()
+            }, matchWrap())
+        }
+        root.addView(actionButton("إنشاء خزنة جديدة") { createVaultDialog() })
+        setContentView(ScrollView(this).apply { addView(root) })
     }
 
     private fun createVaultDialog() {
