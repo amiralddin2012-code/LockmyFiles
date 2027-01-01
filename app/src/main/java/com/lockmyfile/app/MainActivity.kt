@@ -23,7 +23,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var vaultTitle: TextView
     private lateinit var listContainer: LinearLayout
-    private val repository by lazy { VaultRepository(this) }
+    private var activeVaultId: String = "default"
+    private val repository: VaultRepository get() = VaultRepository(this, activeVaultId)
     private var vaultKey: javax.crypto.SecretKey? = null
     private var pendingExport: VaultItem? = null
 
@@ -50,6 +51,8 @@ class MainActivity : AppCompatActivity() {
         // Blocks screenshots, screen recording and task-switcher previews for this window.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         applyManagedUninstallProtection()
+        VaultRegistry.ensureDefault(this)
+        activeVaultId = VaultRegistry.activeId(this)
         buildUi()
         if (repository.isConfigured()) showUnlockDialog() else showSetupDialog()
     }
@@ -76,9 +79,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(20), dp(24), dp(20), dp(20))
             setBackgroundColor(when (getSharedPreferences("ui_settings", MODE_PRIVATE).getInt("theme_choice", 0)) { 1 -> 0xFF090B10.toInt(); 2 -> 0xFFF1F5F9.toInt(); else -> 0xFF0F172A.toInt() })
         }
-        root.addView(TextView(this).apply {
-            text = "LockMyFile"; textSize = 28f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
-        }, matchWrap())
+        vaultTitle = TextView(this).apply {
+            text = repository.vaultName(); textSize = 27f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
+        }
+        root.addView(vaultTitle, matchWrap())
+        root.addView(actionButton("إدارة الخزنات") { manageVaults() })
         root.addView(TextView(this).apply {
             text = "خزنة ملفات خاصة ومشفّرة"; textSize = 15f; gravity = Gravity.CENTER
             setTextColor(0xFF94A3B8.toInt()); setPadding(0, dp(8), 0, dp(18))
@@ -406,11 +411,83 @@ class MainActivity : AppCompatActivity() {
         }.setNegativeButton("إغلاق", null).show()
     }
 
+
+    private fun manageVaults() {
+        val profiles = VaultRegistry.all(this)
+        val labels = profiles.map { profile ->
+            val current = if (profile.id == activeVaultId) " ✓ (الحالية)" else ""
+            profile.name + current
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("خزنات lockmyfiles")
+            .setItems(labels) { _, index ->
+                val selected = profiles[index]
+                if (selected.id != activeVaultId) {
+                    lockVault()
+                    activeVaultId = selected.id
+                    VaultRegistry.setActive(this, selected.id)
+                    vaultTitle.text = repository.vaultName()
+                    status.text = "الخزنة المحددة مقفلة"
+                    showUnlockDialog()
+                }
+            }
+            .setPositiveButton("إنشاء خزنة جديدة") { _, _ -> createVaultDialog() }
+            .setNegativeButton("إغلاق", null).show()
+    }
+
+    private fun createVaultDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val name = android.widget.EditText(this).apply { hint = "اسم الخزنة" }
+        val password = android.widget.EditText(this).apply { hint = "كلمة مرور مستقلة لهذه الخزنة"; inputType = 129 }
+        val confirm = android.widget.EditText(this).apply { hint = "تأكيد كلمة المرور"; inputType = 129 }
+        box.addView(name, matchWrap())
+        box.addView(password, matchWrap())
+        box.addView(confirm, matchWrap())
+        AlertDialog.Builder(this).setTitle("إنشاء خزنة مستقلة")
+            .setMessage("ستحصل هذه الخزنة على مفتاح تشفير وكلمة مرور مستقلين عن بقية الخزنات.")
+            .setView(box).setNegativeButton("إلغاء", null)
+            .setPositiveButton("إنشاء") { _, _ ->
+                val vaultName = name.text.toString().trim()
+                val secret = password.text.toString()
+                try {
+                    require(vaultName.isNotBlank() && vaultName.length <= 40) { "أدخل اسماً من 1 إلى 40 حرفاً." }
+                    require(secret.length >= 10 && secret == confirm.text.toString()) { "كلمة المرور يجب ألا تقل عن 10 أحرف ويجب أن تتطابق." }
+                    val id = VaultRegistry.create(this, vaultName)
+                    try {
+                        val newRepository = VaultRepository(this, id)
+                        val key = newRepository.configure(secret)
+                        newRepository.setVaultName(vaultName)
+                        activeVaultId = id
+                        VaultRegistry.setActive(this, id)
+                        vaultKey = key
+                        vaultTitle.text = vaultName
+                        status.text = "الخزنة الجديدة مفتوحة ومشفّرة"
+                        selectedCategory = "الكل"
+                        refreshItems()
+                        toast("تم إنشاء خزنة مستقلة بكلمة مرور ومفتاح تشفير خاصين بها.")
+                    } catch (error: Exception) {
+                        VaultRegistry.delete(this, id)
+                        throw error
+                    }
+                } catch (error: Exception) {
+                    toast("تعذر إنشاء الخزنة: \${error.localizedMessage}")
+                    createVaultDialog()
+                }
+            }.show()
+    }
+
     private fun renameVault() {
         val field = android.widget.EditText(this).apply { setText(repository.vaultName()); hint = "اسم الخزنة" }
         AlertDialog.Builder(this).setTitle("تسمية الخزنة").setView(field).setNegativeButton("إلغاء", null)
             .setPositiveButton("حفظ") { _, _ ->
-                try { repository.setVaultName(field.text.toString()); vaultTitle.text = repository.vaultName(); toast("تم تحديث الاسم.") }
+                try {
+                    repository.setVaultName(field.text.toString())
+                    VaultRegistry.rename(this, activeVaultId, field.text.toString())
+                    vaultTitle.text = repository.vaultName()
+                    toast("تم تحديث اسم الخزنة.")
+                }
                 catch (_: Exception) { toast("الاسم مطلوب، والحد الأقصى 40 حرفاً.") }
             }.show()
     }
