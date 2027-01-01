@@ -13,10 +13,10 @@ import javax.crypto.SecretKey
 
 data class VaultItem(val id: String, val name: String, val mime: String, val size: Long, val createdAt: Long, val category: String = "أخرى")
 
-class VaultRepository(context: Context) {
+class VaultRepository(context: Context, private val vaultId: String = "default") {
     private val app = context.applicationContext
-    private val preferences = app.getSharedPreferences("vault_config", Context.MODE_PRIVATE)
-    private val directory = File(app.filesDir, "encrypted_vault").apply { mkdirs() }
+    private val preferences = app.getSharedPreferences(if (vaultId == "default") "vault_config" else "vault_config_$vaultId", Context.MODE_PRIVATE)
+    private val directory = File(app.filesDir, if (vaultId == "default") "encrypted_vault" else "encrypted_vault_$vaultId").apply { mkdirs() }
 
     fun isConfigured(): Boolean = preferences.contains("salt") && preferences.contains("verifier")
 
