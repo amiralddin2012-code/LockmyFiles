@@ -11,7 +11,7 @@ import java.io.OutputStream
 import java.util.UUID
 import javax.crypto.SecretKey
 
-data class VaultItem(val id: String, val name: String, val mime: String, val size: Long, val createdAt: Long)
+data class VaultItem(val id: String, val name: String, val mime: String, val size: Long, val createdAt: Long, val category: String = "أخرى")
 
 class VaultRepository(context: Context) {
     private val app = context.applicationContext
@@ -19,6 +19,79 @@ class VaultRepository(context: Context) {
     private val directory = File(app.filesDir, "encrypted_vault").apply { mkdirs() }
 
     fun isConfigured(): Boolean = preferences.contains("salt") && preferences.contains("verifier")
+
+    fun vaultName(): String = preferences.getString("vault_name", "خزنتي") ?: "خزنتي"
+    fun setVaultName(name: String) {
+        require(name.isNotBlank() && name.length <= 40)
+        check(preferences.edit().putString("vault_name", name.trim()).commit())
+    }
+
+    fun setPin(pin: String, key: SecretKey) {
+        require(pin.length >= 6 && pin.all { it.isDigit() }) { "PIN must contain at least 6 digits" }
+        val salt = VaultCrypto.newSalt()
+        val wrappingKey = VaultCrypto.deriveKey(pin, salt)
+        val wrapped = VaultCrypto.encryptBytes(key.encoded, wrappingKey)
+        check(preferences.edit().putString("pin_salt", VaultCrypto.encode(salt))
+            .putString("pin_wrapped_key", VaultCrypto.encode(wrapped)).commit())
+    }
+
+    fun hasPin(): Boolean = preferences.contains("pin_wrapped_key")
+    fun unlockWithPin(pin: String): SecretKey {
+        require(hasPin()) { "PIN is not configured" }
+        val salt = VaultCrypto.decode(preferences.getString("pin_salt", null) ?: error("PIN salt missing"))
+        val wrapped = VaultCrypto.decode(preferences.getString("pin_wrapped_key", null) ?: error("PIN key missing"))
+        val wrappingKey = VaultCrypto.deriveKey(pin, salt)
+        return javax.crypto.spec.SecretKeySpec(VaultCrypto.decryptBytes(wrapped, wrappingKey), "AES")
+    }
+
+    fun clearPin() { preferences.edit().remove("pin_salt").remove("pin_wrapped_key").apply() }
+
+    private fun biometricKey(): javax.crypto.SecretKey {
+        val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey("lockmyfiles_biometric", null) as? javax.crypto.SecretKey)?.let { return it }
+        val generator = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val builder = android.security.keystore.KeyGenParameterSpec.Builder(
+            "lockmyfiles_biometric",
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
+            .setUserAuthenticationRequired(true)
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            builder.setUserAuthenticationParameters(0, android.security.keystore.KeyProperties.AUTH_BIOMETRIC_STRONG)
+        } else {
+            @Suppress("DEPRECATION")
+            builder.setUserAuthenticationValidityDurationSeconds(-1)
+        }
+        generator.init(builder.build())
+        return generator.generateKey()
+    }
+
+    fun biometricEncryptCipher(): javax.crypto.Cipher {
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, biometricKey())
+        return cipher
+    }
+
+    fun saveBiometricKey(cipher: javax.crypto.Cipher, key: SecretKey) {
+        val wrapped = cipher.doFinal(key.encoded)
+        check(preferences.edit().putString("bio_iv", VaultCrypto.encode(cipher.iv))
+            .putString("bio_wrapped_key", VaultCrypto.encode(wrapped)).commit())
+    }
+
+    fun biometricDecryptCipher(): javax.crypto.Cipher {
+        val iv = VaultCrypto.decode(preferences.getString("bio_iv", null) ?: error("Biometric setup missing"))
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, biometricKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
+        return cipher
+    }
+
+    fun hasBiometric(): Boolean = preferences.contains("bio_wrapped_key")
+    fun unlockWithBiometric(cipher: javax.crypto.Cipher): SecretKey {
+        val wrapped = VaultCrypto.decode(preferences.getString("bio_wrapped_key", null) ?: error("Biometric key missing"))
+        return javax.crypto.spec.SecretKeySpec(cipher.doFinal(wrapped), "AES")
+    }
+    fun clearBiometric() { preferences.edit().remove("bio_iv").remove("bio_wrapped_key").apply() }
 
     fun configure(password: String): SecretKey {
         check(!isConfigured()) { "Vault already configured" }
@@ -98,9 +171,9 @@ class VaultRepository(context: Context) {
         }
         try {
             VaultCrypto.encryptFile(countedInput, dataFile, key)
-            val item = VaultItem(id, name, mime, size, System.currentTimeMillis())
+            val item = VaultItem(id, name, mime, size, System.currentTimeMillis(), categoryFor(mime))
             val json = JSONObject().put("id", item.id).put("name", item.name).put("mime", item.mime)
-                .put("size", item.size).put("createdAt", item.createdAt).toString().toByteArray(Charsets.UTF_8)
+                .put("size", item.size).put("createdAt", item.createdAt).put("category", item.category).toString().toByteArray(Charsets.UTF_8)
             metaFile.writeBytes(VaultCrypto.encryptBytes(json, key))
             return item
         } catch (error: Exception) {
@@ -116,7 +189,7 @@ class VaultRepository(context: Context) {
                 val json = JSONObject(String(VaultCrypto.decryptBytes(file.readBytes(), key), Charsets.UTF_8))
                 VaultItem(json.getString("id"), json.getString("name"),
                     json.optString("mime", "application/octet-stream"), json.optLong("size", -1),
-                    json.optLong("createdAt", 0))
+                    json.optLong("createdAt", 0), json.optString("category", categoryFor(json.optString("mime", ""))))
             }?.sortedByDescending { it.createdAt } ?: emptyList()
 
     fun export(item: VaultItem, output: OutputStream, key: SecretKey) {
@@ -132,7 +205,7 @@ class VaultRepository(context: Context) {
         }
     }
 
-    fun delete(item: VaultItem) {
+    private fun categoryFor(mime: String): String = when {\n        mime.startsWith("image/") -> "صور"\n        mime.startsWith("video/") -> "فيديو"\n        mime.startsWith("audio/") -> "صوتيات"\n        mime.contains("pdf") || mime.contains("document") || mime.contains("text") -> "مستندات"\n        mime.contains("zip") || mime.contains("rar") || mime.contains("7z") || mime.contains("archive") -> "أرشيفات"\n        else -> "أخرى"\n    }\n\n    fun delete(item: VaultItem) {
         File(directory, "${item.id}.data").delete()
         File(directory, "${item.id}.meta").delete()
     }
